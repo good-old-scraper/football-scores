@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Premier League Scores</title>
+    <link
+      rel="stylesheet"
+      href="https://cdnjs.cloudflare.com/ajax/libs/normalize/8.0.1/normalize.min.css"
+      integrity="sha512-NhSC1YmyruXifcj/KFRWoC561YpHpc5Jtzgvbuzx5VozKpWvQ+4nXhPdFgmx8xqexRcpAglTj9sIBWINXa8x5w=="
+      crossorigin="anonymous"
+      referrerpolicy="no-referrer"
+    />
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="app-header">
+        <div>
+          <h1>Premier League Scores</h1>
+          <p class="subtitle">Filter by team and date range to see the latest results.</p>
+        </div>
+      </header>
+
+      <main class="app-main">
+        <section class="filters-card">
+          <h2>Filters</h2>
+          <form id="filters-form">
+            <div class="field-grid">
+              <div class="field">
+                <label for="team">Team</label>
+                <input
+                  type="text"
+                  id="team"
+                  name="team"
+                  placeholder="e.g. Arsenal"
+                />
+                <small class="hint">Type any Premier League team name.</small>
+              </div>
+
+              <div class="field">
+                <label for="date_from">From</label>
+                <input type="date" id="date_from" name="date_from" />
+              </div>
+
+              <div class="field">
+                <label for="date_to">To</label>
+                <input type="date" id="date_to" name="date_to" />
+              </div>
+            </div>
+
+            <div class="actions-row">
+              <button type="submit" class="btn primary">Load scores</button>
+              <button type="button" id="reset-btn" class="btn ghost">Reset</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="results-card">
+          <div class="results-header">
+            <h2>Matches</h2>
+            <div id="status-text" class="status-text">Waiting for search…</div>
+          </div>
+          <div id="results-container" class="results-container empty">
+            <p class="empty-state">No matches yet. Choose filters and click <strong>Load scores</strong>.</p>
+          </div>
+        </section>
+      </main>
+
+      <footer class="app-footer">
+        <small>
+          Built with Flask. Configure your API in <code>app.py</code>.
+        </small>
+      </footer>
+    </div>
+
+    <script>
+      const form = document.getElementById("filters-form");
+      const resetBtn = document.getElementById("reset-btn");
+      const resultsContainer = document.getElementById("results-container");
+      const statusText = document.getElementById("status-text");
+
+      function setStatus(text, variant = "muted") {
+        statusText.textContent = text;
+        statusText.dataset.variant = variant;
+      }
+
+      function buildQuery(params) {
+        const search = new URLSearchParams();
+        Object.entries(params).forEach(([k, v]) => {
+          if (v) search.set(k, v);
+        });
+        const qs = search.toString();
+        return qs ? `/api/scores?${qs}` : "/api/scores";
+      }
+
+      function renderMatches(matches) {
+        if (!matches || matches.length === 0) {
+          resultsContainer.classList.add("empty");
+          resultsContainer.innerHTML =
+            '<p class="empty-state">No matches found for your filters.</p>';
+          return;
+        }
+
+        resultsContainer.classList.remove("empty");
+
+        const items = matches
+          .map((m) => {
+            // Try to handle a few possible shapes
+            const home =
+              m.homeTeam?.name ||
+              m.home_team?.name ||
+              m.home_team ||
+              "Home";
+            const away =
+              m.awayTeam?.name ||
+              m.away_team?.name ||
+              m.away_team ||
+              "Away";
+            const homeScore =
+              m.score?.fullTime?.home ??
+              m.full_time_home ??
+              m.home_score ??
+              m.score?.home ??
+              "-";
+            const awayScore =
+              m.score?.fullTime?.away ??
+              m.full_time_away ??
+              m.away_score ??
+              m.score?.away ??
+              "-";
+            const utcDate = m.utcDate || m.date || m.kickoff || null;
+            let dateLabel = "Unknown date";
+            try {
+              if (utcDate) {
+                const d = new Date(utcDate);
+                dateLabel = d.toLocaleString(undefined, {
+                  weekday: "short",
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  day: "2-digit",
+                  month: "short",
+                });
+              }
+            } catch (e) {}
+
+            const status =
+              (m.status || m.matchStatus || "").toString().toUpperCase();
+
+            return `
+              <article class="match-card">
+                <header class="match-header">
+                  <span class="match-date">${dateLabel}</span>
+                  <span class="match-status">${status}</span>
+                </header>
+                <div class="match-body">
+                  <div class="team-row">
+                    <span class="team-name">${home}</span>
+                    <span class="team-score">${homeScore}</span>
+                  </div>
+                  <div class="team-row">
+                    <span class="team-name">${away}</span>
+                    <span class="team-score">${awayScore}</span>
+                  </div>
+                </div>
+              </article>
+            `;
+          })
+          .join("");
+
+        resultsContainer.innerHTML = items;
+      }
+
+      async function loadScores(evt) {
+        evt.preventDefault();
+        const formData = new FormData(form);
+
+        const params = {
+          team: formData.get("team")?.trim() || "",
+          date_from: formData.get("date_from") || "",
+          date_to: formData.get("date_to") || "",
+        };
+
+        const url = buildQuery(params);
+
+        setStatus("Loading scores…", "info");
+        resultsContainer.classList.add("loading");
+
+        try {
+          const res = await fetch(url);
+          const body = await res.json();
+          if (!res.ok) {
+            const msg = body?.error || "Failed to load scores.";
+            setStatus(msg, "error");
+            resultsContainer.classList.remove("loading");
+            return;
+          }
+
+          const matches = body.matches || body.data || body.results || [];
+          renderMatches(matches);
+          setStatus(`Showing ${matches.length} match${matches.length === 1 ? "" : "es"}.`, "success");
+        } catch (err) {
+          console.error(err);
+          setStatus("Something went wrong while fetching scores.", "error");
+        } finally {
+          resultsContainer.classList.remove("loading");
+        }
+      }
+
+      form.addEventListener("submit", loadScores);
+
+      resetBtn.addEventListener("click", () => {
+        form.reset();
+        resultsContainer.classList.add("empty");
+        resultsContainer.innerHTML =
+          '<p class="empty-state">Filters reset. Click <strong>Load scores</strong> to fetch matches.</p>';
+        setStatus("Waiting for search…", "muted");
+      });
+    </script>
+  </body>
+</html>
+
+
